@@ -3,7 +3,7 @@ import { parseAmount } from "./amount.js";
 
 export type Cluster = "devnet" | "mainnet";
 
-/** EURC von Circle: auf Devnet und Mainnet derselbe Mint (on-chain geprüft, SPL Token, 6 Dezimalstellen). */
+/** EURC by Circle: the same mint on devnet and mainnet (verified on-chain, SPL Token, 6 decimals). */
 export const EURC_MINT = address("HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr");
 export const EURC_DECIMALS = 6;
 
@@ -15,9 +15,9 @@ const DEFAULT_RPC: Record<Cluster, string> = {
 export interface Config {
   cluster: Cluster;
   rpcUrl: string;
-  /** Obergrenze je Überweisung in EURC-Basiseinheiten. */
+  /** Upper limit per transfer in EURC base units. */
   maxPerTx: bigint;
-  /** Wenn gesetzt, sind nur diese Empfänger erlaubt. */
+  /** If set, only these recipients are allowed. */
   allowedRecipients: Set<Address> | null;
   circleApiKey: string | null;
 }
@@ -25,7 +25,7 @@ export interface Config {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const cluster = (env.SOLANA_CLUSTER ?? "devnet").toLowerCase();
   if (cluster !== "devnet" && cluster !== "mainnet") {
-    throw new Error(`SOLANA_CLUSTER muss "devnet" oder "mainnet" sein, nicht "${cluster}".`);
+    throw new Error(`SOLANA_CLUSTER must be "devnet" or "mainnet", not "${cluster}".`);
   }
   const allow = (env.EURC_ALLOWED_RECIPIENTS ?? "")
     .split(",")

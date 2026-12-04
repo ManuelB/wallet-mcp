@@ -1,75 +1,75 @@
 # wallet-mcp
 
-MCP-Server für eine Solana-Wallet mit EURC (Euro-Stablecoin von Circle). Der private Schlüssel liegt im
-Schlüsselspeicher des Betriebssystems und verlässt ihn über kein MCP-Tool.
+MCP server for a Solana wallet holding EURC (Circle's euro stablecoin). The private key is stored in the
+operating system's key store and never leaves it through any MCP tool.
 
 ## Tools
 
-| Tool | Zweck |
+| Tool | Purpose |
 | --- | --- |
-| `create_wallet` | Neues Schlüsselpaar erzeugen und im Keyring ablegen. Gibt nur die Adresse zurück. |
-| `list_wallets` | Wallets im Keyring mit Adresse auflisten. |
-| `get_balance` | EURC- und SOL-Guthaben anzeigen. |
-| `fund_wallet` | Wallet auffüllen (siehe unten). |
-| `send_eurc` | EURC an eine andere Adresse senden und auf die Bestätigung warten. |
+| `create_wallet` | Generate a new key pair and store it in the keyring. Returns only the address. |
+| `list_wallets` | List the wallets in the keyring with their address. |
+| `get_balance` | Show the EURC and SOL balance. |
+| `fund_wallet` | Fund the wallet (see below). |
+| `send_eurc` | Send EURC to another address and wait for confirmation. |
 
-Alle Tools nehmen optional `wallet` (Name im Keyring, Standard `default`) entgegen.
+All tools optionally accept `wallet` (name in the keyring, default `default`).
 
 ## Installation
 
 ```bash
 npm install
 npm run build
-claude mcp add wallet -- node /absoluter/pfad/zu/wallet-mcp/dist/index.js
+claude mcp add wallet -- node /absolute/path/to/wallet-mcp/dist/index.js
 ```
 
-In diesem Verzeichnis ist der Server über `.mcp.json` bereits für Claude Code eingetragen.
+In this directory the server is already registered for Claude Code via `.mcp.json`.
 
-## Konfiguration (Umgebungsvariablen)
+## Configuration (environment variables)
 
-| Variable | Standard | Bedeutung |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `SOLANA_CLUSTER` | `devnet` | `devnet` oder `mainnet`. |
-| `SOLANA_RPC_URL` | öffentlicher Endpunkt | Eigener RPC-Anbieter. Für Mainnet empfohlen, die öffentlichen Endpunkte drosseln stark. |
-| `EURC_MAX_PER_TX` | `100` | Obergrenze je Überweisung in EURC. |
-| `EURC_ALLOWED_RECIPIENTS` | leer | Kommagetrennte Liste erlaubter Empfängeradressen. Leer bedeutet: alle erlaubt. |
-| `CIRCLE_API_KEY` | leer | Circle-API-Schlüssel, damit `fund_wallet` auf Devnet automatisch Test-EURC anfordert. |
+| `SOLANA_CLUSTER` | `devnet` | `devnet` or `mainnet`. |
+| `SOLANA_RPC_URL` | public endpoint | Your own RPC provider. Recommended for mainnet, as the public endpoints throttle heavily. |
+| `EURC_MAX_PER_TX` | `100` | Upper limit per transfer in EURC. |
+| `EURC_ALLOWED_RECIPIENTS` | empty | Comma-separated list of allowed recipient addresses. Empty means: all allowed. |
+| `CIRCLE_API_KEY` | empty | Circle API key so that `fund_wallet` automatically requests test EURC on devnet. |
 
-## Auffüllen
+## Funding
 
-- **Devnet:** `fund_wallet` versucht einen SOL-Airdrop für die Gebühren und fordert Test-EURC über die
-  Circle-Faucet an. Ohne `CIRCLE_API_KEY` nennt das Tool den Link zu <https://faucet.circle.com> samt Adresse.
-  Der öffentliche Devnet-RPC lehnt Airdrops derzeit ab; dann hilft <https://faucet.solana.com>.
-- **Mainnet:** `fund_wallet` liefert Einzahlungsadresse und Solana-Pay-Link. Echtes EURC kommt von einer
-  Börse oder einer anderen Wallet. Für Gebühren braucht die Wallet zusätzlich etwas SOL.
+- **Devnet:** `fund_wallet` attempts a SOL airdrop for fees and requests test EURC through the Circle
+  faucet. Without `CIRCLE_API_KEY` the tool returns the link to <https://faucet.circle.com> along with the
+  address. The public devnet RPC currently rejects airdrops; in that case <https://faucet.solana.com> helps.
+- **Mainnet:** `fund_wallet` returns the deposit address and a Solana Pay link. Real EURC comes from an
+  exchange or another wallet. The wallet also needs some SOL for fees.
 
-## Sicherheit
+## Security
 
-- **Schlüsselablage:** Linux Secret Service (GNOME Keyring, KWallet), macOS Keychain, Windows Credential
-  Manager (DPAPI). Auf Linux wird der Secret Service erzwungen; ein Ausweichen auf den flüchtigen
-  Kernel-Keyring findet nicht statt. Auf Servern ohne Secret Service startet die Wallet deshalb nicht.
-- **Kein Schlüssel im Modellkontext:** Kein Tool gibt den privaten Schlüssel aus. Im Prozess wird er als
-  nicht extrahierbarer `CryptoKey` nur zum Signieren verwendet.
-- **Schutz vor ungewollten Zahlungen:** Obergrenze je Transaktion, optionale Empfängerliste und, sofern
-  der MCP-Client Elicitation unterstützt, eine Rückfrage direkt beim Nutzer vor jeder Überweisung.
-- **Grenzen:** Jeder Prozess des angemeldeten Nutzers kann einen entsperrten Keyring lesen. Die Obergrenze
-  gilt je Transaktion, ein Tageslimit gibt es nicht. Für größere Beträge ist eine Hardware-Wallet die
-  bessere Wahl.
+- **Key storage:** Linux Secret Service (GNOME Keyring, KWallet), macOS Keychain, Windows Credential
+  Manager (DPAPI). On Linux the Secret Service is enforced; there is no fallback to the volatile kernel
+  keyring. On servers without a Secret Service the wallet therefore does not start.
+- **No key in the model context:** No tool exposes the private key. Within the process it is used as a
+  non-extractable `CryptoKey` for signing only.
+- **Protection against unwanted payments:** A limit per transaction, an optional recipient allowlist and,
+  if the MCP client supports elicitation, a confirmation prompt shown directly to the user before every
+  transfer.
+- **Limitations:** Any process of the logged-in user can read an unlocked keyring. The limit applies per
+  transaction; there is no daily limit. For larger amounts a hardware wallet is the better choice.
 
 ## Backup
 
-Der Schlüssel existiert nur im Keyring dieses Rechners. Ein Backup erstellt man selbst im Terminal:
+The key exists only in this machine's keyring. You create a backup yourself in the terminal:
 
 ```bash
 node dist/index.js export-key default
 ```
 
-Der Befehl gibt den Schlüssel im Format der Solana-CLI aus und funktioniert nur in einem interaktiven
-Terminal, nicht bei umgeleiteter Ausgabe.
+The command prints the key in Solana CLI format and only works in an interactive terminal, not with
+redirected output.
 
-## Entwicklung
+## Development
 
 ```bash
-npm test        # Unit-Tests
-npm run build   # TypeScript übersetzen
+npm test        # unit tests
+npm run build   # compile TypeScript
 ```

@@ -7,14 +7,14 @@ import {
 import { randomBytes } from "node:crypto";
 
 /**
- * Schlüsselablage im Betriebssystem:
+ * Key storage in the operating system:
  *  - Linux:   Secret Service (GNOME Keyring / KWallet)
  *  - macOS:   Keychain
- *  - Windows: Credential Manager (DPAPI-geschützt)
+ *  - Windows: Credential Manager (DPAPI-protected)
  *
- * Auf Linux wird der Secret Service erzwungen. Ohne diese Vorgabe würde die Bibliothek
- * bei fehlendem Secret Service still auf den Kernel-Keyring ausweichen – der überlebt
- * keinen Neustart, und der Wallet-Schlüssel wäre weg.
+ * On Linux the Secret Service is enforced. Without this setting the library would
+ * silently fall back to the kernel keyring when no Secret Service is available. That one
+ * does not survive a reboot, and the wallet key would be gone.
  */
 const SERVICE = "wallet-mcp";
 const OPTIONS: EntryOptions = { linux: { store: "secret-service" } };
@@ -23,7 +23,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 function entry(name: string): Entry {
   if (!NAME_RE.test(name)) {
     throw new Error(
-      `Ungültiger Wallet-Name "${name}". Erlaubt: Kleinbuchstaben, Ziffern, "-" und "_", höchstens 32 Zeichen.`,
+      `Invalid wallet name "${name}". Allowed: lowercase letters, digits, "-" and "_", at most 32 characters.`,
     );
   }
   return new Entry(SERVICE, name, OPTIONS);
@@ -31,25 +31,25 @@ function entry(name: string): Entry {
 
 async function signerFromSeed(seedB64: string): Promise<KeyPairSigner> {
   const seed = Buffer.from(seedB64, "base64");
-  if (seed.length !== 32) throw new Error("Der Keyring-Eintrag enthält keinen gültigen 32-Byte-Schlüssel.");
+  if (seed.length !== 32) throw new Error("The keyring entry does not contain a valid 32-byte key.");
   try {
-    // Nicht extrahierbarer CryptoKey: Der Schlüssel lässt sich im Prozess nur zum Signieren verwenden.
+    // Non-extractable CryptoKey: within the process the key can only be used for signing.
     return await createKeyPairSignerFromPrivateKeyBytes(seed);
   } finally {
     seed.fill(0);
   }
 }
 
-/** Erzeugt ein neues Schlüsselpaar und legt es im Keyring ab. Überschreibt nie eine vorhandene Wallet. */
+/** Generates a new key pair and stores it in the keyring. Never overwrites an existing wallet. */
 export async function createWallet(name: string): Promise<KeyPairSigner> {
   const e = entry(name);
   if (e.getPassword() !== null) {
-    throw new Error(`Die Wallet "${name}" existiert bereits. Sie wird nicht überschrieben.`);
+    throw new Error(`The wallet "${name}" already exists. It will not be overwritten.`);
   }
   const seedB64 = randomBytes(32).toString("base64");
   e.setPassword(seedB64);
   if (e.getPassword() !== seedB64) {
-    throw new Error("Der Schlüssel konnte nicht im Keyring gespeichert werden.");
+    throw new Error("The key could not be stored in the keyring.");
   }
   return signerFromSeed(seedB64);
 }
@@ -57,7 +57,7 @@ export async function createWallet(name: string): Promise<KeyPairSigner> {
 export async function loadWallet(name: string): Promise<KeyPairSigner> {
   const seedB64 = entry(name).getPassword();
   if (seedB64 === null) {
-    throw new Error(`Die Wallet "${name}" gibt es nicht. Lege sie zuerst mit create_wallet an.`);
+    throw new Error(`The wallet "${name}" does not exist. Create it first with create_wallet.`);
   }
   return signerFromSeed(seedB64);
 }
@@ -70,12 +70,12 @@ export function listWalletNames(): string[] {
 }
 
 /**
- * Geheimer Schlüssel im Format der Solana-CLI (64 Byte: Seed + öffentlicher Schlüssel).
- * Nur für das Backup über die Kommandozeile – wird von keinem MCP-Tool aufgerufen.
+ * Secret key in Solana CLI format (64 bytes: seed + public key).
+ * Only for backups via the command line; not called by any MCP tool.
  */
 export async function exportSecretKey(name: string): Promise<number[]> {
   const seedB64 = entry(name).getPassword();
-  if (seedB64 === null) throw new Error(`Die Wallet "${name}" gibt es nicht.`);
+  if (seedB64 === null) throw new Error(`The wallet "${name}" does not exist.`);
   const signer = await signerFromSeed(seedB64);
   const pub = getAddressEncoder().encode(signer.address);
   return [...Buffer.from(seedB64, "base64"), ...pub];

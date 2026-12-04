@@ -8,17 +8,17 @@ async function main() {
   const [cmd, arg] = process.argv.slice(2);
 
   if (cmd === "export-key") {
-    // Backup nur für einen Menschen am Terminal. Bei umgeleiteter Ausgabe (z. B. durch einen
-    // Agenten, der den Befehl in einer Shell ausführt) wird der Schlüssel nicht ausgegeben.
+    // Backup only for a human at the terminal. With redirected output (e.g. by an
+    // agent running the command in a shell) the key is not printed.
     if (!process.stdout.isTTY || !process.stdin.isTTY) {
-      throw new Error("export-key gibt den Schlüssel nur in einem interaktiven Terminal aus.");
+      throw new Error("export-key only prints the key in an interactive terminal.");
     }
     const key = await exportSecretKey(arg ?? "default");
-    process.stderr.write("Geheimer Schlüssel im Format der Solana-CLI. Wer ihn kennt, kann über die Wallet verfügen:\n");
+    process.stderr.write("Secret key in Solana CLI format. Anyone who knows it controls the wallet:\n");
     process.stdout.write(JSON.stringify(key) + "\n");
     return;
   }
-  if (cmd) throw new Error(`Unbekannter Befehl "${cmd}". Ohne Argumente startet der MCP-Server (stdio).`);
+  if (cmd) throw new Error(`Unknown command "${cmd}". Without arguments the MCP server starts (stdio).`);
 
   const server = buildServer(loadConfig());
   await server.connect(new StdioServerTransport());

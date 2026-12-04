@@ -1,7 +1,7 @@
 {
   "name": "wallet-mcp",
   "version": "0.1.0",
-  "description": "MCP-Server für eine Solana-Wallet mit EURC, Schlüssel im Betriebssystem-Keyring",
+  "description": "MCP server for a Solana wallet holding EURC, with keys in the operating system keyring",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",

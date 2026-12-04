@@ -17,7 +17,7 @@ import {
 const walletArg = z
   .string()
   .default("default")
-  .describe('Name der Wallet im Keyring. Standard: "default".');
+  .describe('Name of the wallet in the keyring. Default: "default".');
 
 const eurc = (v: bigint) => formatAmount(v, EURC_DECIMALS);
 
@@ -30,7 +30,7 @@ function fail(e: unknown) {
   return { content: [{ type: "text" as const, text }], isError: true };
 }
 
-/** Kapselt die Fehlerbehandlung, damit Tool-Fehler als lesbare Meldung beim Modell ankommen. */
+/** Wraps error handling so tool errors reach the model as a readable message. */
 const guard =
   <A>(fn: (args: A) => Promise<ReturnType<typeof ok>>) =>
   async (args: A) => {
@@ -47,8 +47,8 @@ export function buildServer(cfg: Config): McpServer {
     { name: "wallet-mcp", version: "0.1.0" },
     {
       instructions:
-        `Solana-Wallet für EURC auf ${cfg.cluster}. Private Schlüssel liegen im Keyring des Betriebssystems ` +
-        `und werden von keinem Tool ausgegeben. Überweisungen sind auf ${eurc(cfg.maxPerTx)} EURC je Transaktion begrenzt.`,
+        `Solana wallet for EURC on ${cfg.cluster}. Private keys are stored in the operating system keyring ` +
+        `and are not exposed by any tool. Transfers are limited to ${eurc(cfg.maxPerTx)} EURC per transaction.`,
     },
   );
 
@@ -68,11 +68,11 @@ export function buildServer(cfg: Config): McpServer {
   server.registerTool(
     "create_wallet",
     {
-      title: "Wallet anlegen",
+      title: "Create wallet",
       description:
-        "Erzeugt eine neue Solana-Wallet und speichert den privaten Schlüssel im Keyring des Betriebssystems " +
-        "(Linux Secret Service, macOS Keychain, Windows Credential Manager). Gibt nur die öffentliche Adresse zurück. " +
-        "Eine vorhandene Wallet mit demselben Namen wird nicht überschrieben.",
+        "Creates a new Solana wallet and stores the private key in the operating system keyring " +
+        "(Linux Secret Service, macOS Keychain, Windows Credential Manager). Returns only the public address. " +
+        "An existing wallet with the same name is not overwritten.",
       inputSchema: { wallet: walletArg },
     },
     guard(async ({ wallet }) => {
@@ -81,9 +81,9 @@ export function buildServer(cfg: Config): McpServer {
         wallet,
         cluster: cfg.cluster,
         address: signer.address,
-        hinweis:
-          "Der Schlüssel liegt ausschließlich im Keyring dieses Rechners. Ein Backup erstellt der Nutzer selbst " +
-          `im Terminal mit "wallet-mcp export-key ${wallet}".`,
+        note:
+          "The key exists only in this machine's keyring. The user creates a backup themselves " +
+          `in the terminal with "wallet-mcp export-key ${wallet}".`,
       });
     }),
   );
@@ -91,8 +91,8 @@ export function buildServer(cfg: Config): McpServer {
   server.registerTool(
     "list_wallets",
     {
-      title: "Wallets auflisten",
-      description: "Listet die im Keyring gespeicherten Wallets mit ihrer öffentlichen Adresse auf.",
+      title: "List wallets",
+      description: "Lists the wallets stored in the keyring with their public address.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -107,8 +107,8 @@ export function buildServer(cfg: Config): McpServer {
   server.registerTool(
     "get_balance",
     {
-      title: "Guthaben abfragen",
-      description: "Zeigt Adresse, EURC-Guthaben und SOL-Guthaben (für Transaktionsgebühren) einer Wallet.",
+      title: "Get balance",
+      description: "Shows the address, EURC balance and SOL balance (for transaction fees) of a wallet.",
       inputSchema: { wallet: walletArg },
       annotations: { readOnlyHint: true },
     },
@@ -118,115 +118,115 @@ export function buildServer(cfg: Config): McpServer {
   server.registerTool(
     "fund_wallet",
     {
-      title: "Wallet mit EURC auffüllen",
+      title: "Fund wallet with EURC",
       description:
-        "Füllt die Wallet auf. Auf Devnet: fordert Test-SOL für Gebühren per Airdrop an und Test-EURC über die " +
-        "Circle-Faucet (automatisch, wenn CIRCLE_API_KEY gesetzt ist, sonst mit Link zur Faucet-Webseite). " +
-        "Auf Mainnet: liefert Einzahlungsadresse und Solana-Pay-Link, über die echtes EURC eingezahlt wird. " +
-        "Der optionale Betrag wird nur in den Solana-Pay-Link übernommen.",
+        "Funds the wallet. On devnet: requests test SOL for fees via airdrop and test EURC through the " +
+        "Circle faucet (automatically if CIRCLE_API_KEY is set, otherwise with a link to the faucet website). " +
+        "On mainnet: returns the deposit address and a Solana Pay link for depositing real EURC. " +
+        "The optional amount is only used in the Solana Pay link.",
       inputSchema: {
         wallet: walletArg,
-        amount: z.string().optional().describe('Gewünschter Betrag in EURC für den Solana-Pay-Link, z. B. "25.00".'),
+        amount: z.string().optional().describe('Desired amount in EURC for the Solana Pay link, e.g. "25.00".'),
       },
     },
     guard(async ({ wallet, amount }) => {
       const owner = (await loadWallet(wallet)).address;
       const payAmount = amount ? eurc(parseAmount(amount, EURC_DECIMALS)) : undefined;
       const solanaPay = `solana:${owner}?spl-token=${EURC_MINT}${payAmount ? `&amount=${payAmount}` : ""}`;
-      const schritte: string[] = [];
+      const steps: string[] = [];
 
       if (cfg.cluster === "devnet") {
         const before = await getBalances(rpc, owner);
         if (before.lamports < 50_000_000n) {
           try {
             const sig = await airdropSol(rpc, owner);
-            schritte.push(`1 Test-SOL per Airdrop erhalten (${sig}).`);
+            steps.push(`Received 1 test SOL via airdrop (${sig}).`);
           } catch (e) {
-            schritte.push(
-              `SOL-Airdrop fehlgeschlagen (${e instanceof Error ? e.message : e}). ` +
-                `Alternative: https://faucet.solana.com mit der Adresse ${owner}.`,
+            steps.push(
+              `SOL airdrop failed (${e instanceof Error ? e.message : e}). ` +
+                `Alternative: https://faucet.solana.com with the address ${owner}.`,
             );
           }
         } else {
-          schritte.push("Genug SOL für Gebühren vorhanden, kein Airdrop nötig.");
+          steps.push("Enough SOL for fees available, no airdrop needed.");
         }
         if (cfg.circleApiKey) {
           await circleFaucetDrip(cfg.circleApiKey, owner);
-          schritte.push("Test-EURC bei der Circle-Faucet angefordert. Die Gutschrift dauert einige Sekunden.");
+          steps.push("Requested test EURC from the Circle faucet. The credit takes a few seconds.");
         } else {
-          schritte.push(
-            `Test-EURC manuell anfordern: https://faucet.circle.com öffnen, "EURC" und "Solana Devnet" wählen ` +
-              `und die Adresse ${owner} eintragen. Mit gesetztem CIRCLE_API_KEY geschieht das automatisch.`,
+          steps.push(
+            `Request test EURC manually: open https://faucet.circle.com, select "EURC" and "Solana Devnet" ` +
+              `and enter the address ${owner}. With CIRCLE_API_KEY set this happens automatically.`,
           );
         }
       } else {
-        schritte.push(
-          `EURC (Solana) von einer Börse oder einer anderen Wallet an ${owner} senden oder den Solana-Pay-Link verwenden.`,
-          "Für Überweisungen braucht die Wallet zusätzlich etwas SOL für Gebühren (etwa 0,01 SOL reichen lange).",
+        steps.push(
+          `Send EURC (Solana) from an exchange or another wallet to ${owner}, or use the Solana Pay link.`,
+          "For transfers the wallet also needs some SOL for fees (about 0.01 SOL lasts a long time).",
         );
       }
-      return ok({ ...(await balanceInfo(wallet, owner)), eurcMint: EURC_MINT, solanaPay, schritte });
+      return ok({ ...(await balanceInfo(wallet, owner)), eurcMint: EURC_MINT, solanaPay, steps });
     }),
   );
 
   server.registerTool(
     "send_eurc",
     {
-      title: "EURC senden",
+      title: "Send EURC",
       description:
-        "Überweist EURC von der Wallet an eine andere Solana-Adresse und wartet auf die Bestätigung. " +
-        "Das EURC-Konto des Empfängers wird bei Bedarf angelegt. Die Überweisung ist endgültig und nicht umkehrbar. " +
-        `Obergrenze je Transaktion: ${eurc(cfg.maxPerTx)} EURC.`,
+        "Transfers EURC from the wallet to another Solana address and waits for confirmation. " +
+        "The recipient's EURC account is created if needed. The transfer is final and irreversible. " +
+        `Limit per transaction: ${eurc(cfg.maxPerTx)} EURC.`,
       inputSchema: {
-        to: z.string().describe("Solana-Adresse des Empfängers (Wallet-Adresse, Base58)."),
-        amount: z.string().describe('Betrag in EURC als Dezimalzahl, z. B. "12.50".'),
-        memo: z.string().max(200).optional().describe("Optionaler Verwendungszweck. Er ist on-chain öffentlich sichtbar."),
+        to: z.string().describe("Solana address of the recipient (wallet address, Base58)."),
+        amount: z.string().describe('Amount in EURC as a decimal number, e.g. "12.50".'),
+        memo: z.string().max(200).optional().describe("Optional memo. It is publicly visible on-chain."),
         wallet: walletArg,
       },
       annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     guard(async ({ to, amount, memo, wallet }) => {
-      if (!isAddress(to)) throw new Error(`"${to}" ist keine gültige Solana-Adresse.`);
+      if (!isAddress(to)) throw new Error(`"${to}" is not a valid Solana address.`);
       const recipient = address(to);
       const units = parseAmount(amount, EURC_DECIMALS);
       if (units > cfg.maxPerTx) {
         throw new Error(
-          `Der Betrag ${eurc(units)} EURC liegt über der Obergrenze von ${eurc(cfg.maxPerTx)} EURC je Transaktion ` +
-            "(EURC_MAX_PER_TX). Die Grenze kann nur der Nutzer in der Server-Konfiguration ändern.",
+          `The amount ${eurc(units)} EURC exceeds the limit of ${eurc(cfg.maxPerTx)} EURC per transaction ` +
+            "(EURC_MAX_PER_TX). Only the user can change the limit in the server configuration.",
         );
       }
       const sender = await loadWallet(wallet);
       const dest = await resolveDestination(rpc, recipient);
-      if (dest.owner === sender.address) throw new Error("Empfänger und Absender sind dieselbe Wallet.");
+      if (dest.owner === sender.address) throw new Error("Recipient and sender are the same wallet.");
       if (cfg.allowedRecipients && !cfg.allowedRecipients.has(dest.owner) && !cfg.allowedRecipients.has(recipient)) {
         throw new Error(
-          `Der Empfänger ${recipient} steht nicht auf der Liste erlaubter Empfänger (EURC_ALLOWED_RECIPIENTS).`,
+          `The recipient ${recipient} is not on the list of allowed recipients (EURC_ALLOWED_RECIPIENTS).`,
         );
       }
 
-      // Rückfrage direkt beim Menschen, sofern der Client das unterstützt. So kann eine
-      // eingeschleuste Anweisung (Prompt Injection) allein keine Zahlung auslösen.
+      // Ask the human directly for confirmation if the client supports it. That way an
+      // injected instruction (prompt injection) alone cannot trigger a payment.
       if (server.server.getClientCapabilities()?.elicitation) {
         const answer = await server.server.elicitInput({
           message:
-            `${eurc(units)} EURC von Wallet "${wallet}" an ${recipient} senden (${cfg.cluster})?` +
-            (memo ? `\nVerwendungszweck: ${memo}` : "") +
-            "\nDie Überweisung lässt sich nicht rückgängig machen.",
+            `Send ${eurc(units)} EURC from wallet "${wallet}" to ${recipient} (${cfg.cluster})?` +
+            (memo ? `\nMemo: ${memo}` : "") +
+            "\nThe transfer cannot be undone.",
           requestedSchema: {
             type: "object",
-            properties: { bestaetigen: { type: "boolean", title: "Überweisung ausführen", default: false } },
-            required: ["bestaetigen"],
+            properties: { confirm: { type: "boolean", title: "Execute transfer", default: false } },
+            required: ["confirm"],
           },
         });
-        if (answer.action !== "accept" || answer.content?.bestaetigen !== true) {
-          throw new Error("Der Nutzer hat die Überweisung nicht bestätigt. Es wurde nichts gesendet.");
+        if (answer.action !== "accept" || answer.content?.confirm !== true) {
+          throw new Error("The user did not confirm the transfer. Nothing was sent.");
         }
       }
 
       const signature = await sendEurc(rpc, sender, dest, units, memo);
       const after = await getBalances(rpc, sender.address);
       return ok({
-        status: "bestätigt",
+        status: "confirmed",
         signature,
         cluster: cfg.cluster,
         from: sender.address,
@@ -234,8 +234,8 @@ export function buildServer(cfg: Config): McpServer {
         toTokenAccount: dest.tokenAccount,
         amount: eurc(units),
         memo,
-        empfaengerkontoAngelegt: dest.needsCreation,
-        verbleibend: { eurc: eurc(after.eurc), sol: formatSol(after.lamports) },
+        recipientAccountCreated: dest.needsCreation,
+        remaining: { eurc: eurc(after.eurc), sol: formatSol(after.lamports) },
         explorer: explorerUrl(cfg.cluster, "tx", signature),
       });
     }),

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "wallet": {
+      "command": "node",
+      "args": ["dist/index.js"],
+      "env": { "SOLANA_CLUSTER": "mainnet", "EURC_MAX_PER_TX": "100" }
+    }
+  }
+}

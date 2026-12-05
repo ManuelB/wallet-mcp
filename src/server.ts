@@ -2,16 +2,20 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { address, isAddress, type Address } from "@solana/kit";
 import { z } from "zod";
 import { formatAmount, parseAmount } from "./amount.js";
-import { EURC_DECIMALS, EURC_MINT, explorerUrl, type Config } from "./config.js";
+import { EURC_DECIMALS, EURC_MINT, SOL, explorerUrl, type Config } from "./config.js";
 import { createWallet, listWalletNames, loadWallet } from "./keystore.js";
 import {
   airdropSol,
   circleFaucetDrip,
   formatSol,
   getBalances,
+  getTokenBalance,
   makeRpc,
-  resolveDestination,
-  sendEurc,
+  resolveAsset,
+  resolveTokenDestination,
+  sendSol,
+  sendToken,
+  type Asset,
 } from "./solana.js";
 
 const walletArg = z
@@ -41,16 +45,127 @@ const guard =
     }
   };
 
+/** "0.05 SOL, 100 EURC, 25 of <mint>" – the limits as the tools announce them. */
+export function describeLimits(limits: Map<string, string>): string {
+  return [...limits]
+    .map(([key, max]) => (key === SOL ? `${max} SOL` : key === EURC_MINT ? `${max} EURC` : `${max} of token ${key}`))
+    .join(", ");
+}
+
 export function buildServer(cfg: Config): McpServer {
   const rpc = makeRpc(cfg.rpcUrl);
+  const limitsText = () => describeLimits(cfg.limits);
   const server = new McpServer(
     { name: "wallet-mcp", version: "0.1.0" },
     {
       instructions:
-        `Solana wallet for EURC on ${cfg.cluster}. Private keys are stored in the operating system keyring ` +
-        `and are not exposed by any tool. Transfers are limited to ${eurc(cfg.maxPerTx)} EURC per transaction.`,
+        `Solana wallet on ${cfg.cluster}, holding EURC. Private keys are stored in the operating system keyring ` +
+        "and are not exposed by any tool. send_money transfers SOL, EURC or any SPL token named by its mint " +
+        `address. Limits per transaction: ${limitsText()}; a currency without a limit cannot be sent.`,
     },
   );
+
+  /** Refuses amounts above the configured limit and currencies that have none. */
+  function checkLimit(asset: Asset, units: bigint) {
+    const limit = cfg.limits.get(asset.key);
+    if (limit === undefined) {
+      throw new Error(
+        `No limit is configured for ${asset.symbol}, so it cannot be sent. Only the user can allow it, by adding ` +
+          `"${asset.key}=<maximum amount>" to WALLET_MAX_PER_TX in the server configuration.`,
+      );
+    }
+    const max = parseAmount(limit, asset.decimals);
+    if (units > max) {
+      throw new Error(
+        `The amount ${formatAmount(units, asset.decimals)} ${asset.symbol} exceeds the limit of ` +
+          `${formatAmount(max, asset.decimals)} ${asset.symbol} per transaction (WALLET_MAX_PER_TX). ` +
+          "Only the user can change the limit in the server configuration.",
+      );
+    }
+  }
+
+  function checkAllowed(...recipients: Address[]) {
+    if (cfg.allowedRecipients && !recipients.some((r) => cfg.allowedRecipients!.has(r))) {
+      throw new Error(
+        `The recipient ${recipients[0]} is not on the list of allowed recipients (WALLET_ALLOWED_RECIPIENTS).`,
+      );
+    }
+  }
+
+  /**
+   * Asks the human directly for confirmation if the client supports it. That way an
+   * injected instruction (prompt injection) alone cannot trigger a payment.
+   */
+  async function confirm(what: string, wallet: string, recipient: Address, memo?: string) {
+    if (!server.server.getClientCapabilities()?.elicitation) return;
+    const answer = await server.server.elicitInput({
+      message:
+        `Send ${what} from wallet "${wallet}" to ${recipient} (${cfg.cluster})?` +
+        (memo ? `\nMemo: ${memo}` : "") +
+        "\nThe transfer cannot be undone.",
+      requestedSchema: {
+        type: "object",
+        properties: { confirm: { type: "boolean", title: "Execute transfer", default: false } },
+        required: ["confirm"],
+      },
+    });
+    if (answer.action !== "accept" || answer.content?.confirm !== true) {
+      throw new Error("The user did not confirm the transfer. Nothing was sent.");
+    }
+  }
+
+  /** One transfer of any currency: all checks, the confirmation, then the transaction. */
+  async function transfer(a: { to: string; amount: string; currency: string; memo?: string; wallet: string }) {
+    if (!isAddress(a.to)) throw new Error(`"${a.to}" is not a valid Solana address.`);
+    const recipient = address(a.to);
+    const asset = await resolveAsset(rpc, a.currency);
+    const units = parseAmount(a.amount, asset.decimals);
+    checkLimit(asset, units);
+    const sender = await loadWallet(a.wallet);
+    const what = `${formatAmount(units, asset.decimals)} ${asset.symbol}`;
+    const common = { status: "confirmed", cluster: cfg.cluster, from: sender.address };
+    const sent = { amount: formatAmount(units, asset.decimals), currency: asset.symbol, memo: a.memo };
+
+    if (asset.kind === "sol") {
+      if (recipient === sender.address) throw new Error("Recipient and sender are the same wallet.");
+      checkAllowed(recipient);
+      await confirm(what, a.wallet, recipient, a.memo);
+      const signature = await sendSol(rpc, sender, recipient, units, a.memo);
+      const after = await getBalances(rpc, sender.address);
+      return ok({
+        ...common,
+        signature,
+        to: recipient,
+        ...sent,
+        remaining: { sol: formatSol(after.lamports), eurc: eurc(after.eurc) },
+        explorer: explorerUrl(cfg.cluster, "tx", signature),
+      });
+    }
+
+    const dest = await resolveTokenDestination(rpc, recipient, asset);
+    if (dest.owner === sender.address) throw new Error("Recipient and sender are the same wallet.");
+    checkAllowed(dest.owner, recipient);
+    await confirm(asset.mint === EURC_MINT ? what : `${what} (token mint ${asset.mint})`, a.wallet, recipient, a.memo);
+    const signature = await sendToken(rpc, sender, asset, dest, units, a.memo);
+    const [after, token] = await Promise.all([
+      getBalances(rpc, sender.address),
+      getTokenBalance(rpc, sender.address, asset),
+    ]);
+    return ok({
+      ...common,
+      signature,
+      to: dest.owner,
+      toTokenAccount: dest.tokenAccount,
+      ...sent,
+      mint: asset.mint,
+      recipientAccountCreated: dest.needsCreation,
+      remaining: {
+        [asset.symbol === "EURC" ? "eurc" : asset.mint]: formatAmount(token.amount, asset.decimals),
+        sol: formatSol(after.lamports),
+      },
+      explorer: explorerUrl(cfg.cluster, "tx", signature),
+    });
+  }
 
   async function balanceInfo(name: string, owner: Address) {
     const b = await getBalances(rpc, owner);
@@ -185,60 +300,34 @@ export function buildServer(cfg: Config): McpServer {
       },
       annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    guard(async ({ to, amount, memo, wallet }) => {
-      if (!isAddress(to)) throw new Error(`"${to}" is not a valid Solana address.`);
-      const recipient = address(to);
-      const units = parseAmount(amount, EURC_DECIMALS);
-      if (units > cfg.maxPerTx) {
-        throw new Error(
-          `The amount ${eurc(units)} EURC exceeds the limit of ${eurc(cfg.maxPerTx)} EURC per transaction ` +
-            "(EURC_MAX_PER_TX). Only the user can change the limit in the server configuration.",
-        );
-      }
-      const sender = await loadWallet(wallet);
-      const dest = await resolveDestination(rpc, recipient);
-      if (dest.owner === sender.address) throw new Error("Recipient and sender are the same wallet.");
-      if (cfg.allowedRecipients && !cfg.allowedRecipients.has(dest.owner) && !cfg.allowedRecipients.has(recipient)) {
-        throw new Error(
-          `The recipient ${recipient} is not on the list of allowed recipients (EURC_ALLOWED_RECIPIENTS).`,
-        );
-      }
+    guard(async ({ to, amount, memo, wallet }) => transfer({ to, amount, currency: "EURC", memo, wallet })),
+  );
 
-      // Ask the human directly for confirmation if the client supports it. That way an
-      // injected instruction (prompt injection) alone cannot trigger a payment.
-      if (server.server.getClientCapabilities()?.elicitation) {
-        const answer = await server.server.elicitInput({
-          message:
-            `Send ${eurc(units)} EURC from wallet "${wallet}" to ${recipient} (${cfg.cluster})?` +
-            (memo ? `\nMemo: ${memo}` : "") +
-            "\nThe transfer cannot be undone.",
-          requestedSchema: {
-            type: "object",
-            properties: { confirm: { type: "boolean", title: "Execute transfer", default: false } },
-            required: ["confirm"],
-          },
-        });
-        if (answer.action !== "accept" || answer.content?.confirm !== true) {
-          throw new Error("The user did not confirm the transfer. Nothing was sent.");
-        }
-      }
-
-      const signature = await sendEurc(rpc, sender, dest, units, memo);
-      const after = await getBalances(rpc, sender.address);
-      return ok({
-        status: "confirmed",
-        signature,
-        cluster: cfg.cluster,
-        from: sender.address,
-        to: dest.owner,
-        toTokenAccount: dest.tokenAccount,
-        amount: eurc(units),
-        memo,
-        recipientAccountCreated: dest.needsCreation,
-        remaining: { eurc: eurc(after.eurc), sol: formatSol(after.lamports) },
-        explorer: explorerUrl(cfg.cluster, "tx", signature),
-      });
-    }),
+  server.registerTool(
+    "send_money",
+    {
+      title: "Send money",
+      description:
+        "Transfers SOL, EURC or any other SPL token from the wallet to another Solana address and waits for " +
+        "confirmation. The transfer is final and irreversible. For a token the recipient's token account is " +
+        "created if needed, which costs the sender about 0.002 SOL. SOL goes to wallet addresses only; a new " +
+        "address must receive at least the network's minimum balance (about 0.00065 SOL). " +
+        `Limits per transaction: ${limitsText()}. A currency without a limit cannot be sent.`,
+      inputSchema: {
+        to: z.string().describe("Solana address of the recipient (wallet address, Base58)."),
+        amount: z.string().describe('Amount as a decimal number in units of the currency, e.g. "0.005" or "12.50".'),
+        currency: z
+          .string()
+          .describe(
+            '"SOL", "EURC", or the mint address (Base58) of any other SPL token. Other symbols are not ' +
+              "accepted, because a symbol does not identify a token.",
+          ),
+        memo: z.string().max(200).optional().describe("Optional memo. It is publicly visible on-chain."),
+        wallet: walletArg,
+      },
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    guard(transfer),
   );
 
   return server;

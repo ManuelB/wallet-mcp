@@ -1,7 +1,8 @@
 # wallet-mcp
 
-MCP server for a Solana wallet holding EURC (Circle's euro stablecoin). The private key is stored in the
-operating system's key store and never leaves it through any MCP tool.
+MCP server for a Solana wallet holding EURC (Circle's euro stablecoin). It can also send SOL and any
+other SPL token. The private key is stored in the operating system's key store and never leaves it
+through any MCP tool.
 
 ## Tools
 
@@ -12,8 +13,26 @@ operating system's key store and never leaves it through any MCP tool.
 | `get_balance` | Show the EURC and SOL balance. |
 | `fund_wallet` | Fund the wallet (see below). |
 | `send_eurc` | Send EURC to another address and wait for confirmation. |
+| `send_money` | Send any currency: SOL, EURC or another SPL token (see below). |
 
 All tools optionally accept `wallet` (name in the keyring, default `default`).
+
+## Sending other currencies
+
+`send_money` takes `to`, `amount`, `currency` and an optional `memo`. `currency` is
+
+- `SOL` – the native currency. It goes to wallet addresses only. A new address must receive at least the
+  network's minimum balance (currently about 0.00065 SOL), and the wallet must keep either nothing or
+  at least that minimum.
+- `EURC`.
+- the **mint address** of any other SPL token, classic or Token-2022. Decimals and token program are read
+  from the chain. Symbols such as `USDC` are not accepted: a symbol does not identify a token, anyone can
+  create one with the same name.
+
+For a token the recipient's token account is created if needed; that costs the sender about 0.002 SOL.
+
+Every currency needs a limit per transaction, otherwise it cannot be sent. SOL (0.05) and EURC (100) have
+defaults; allow another token by giving it a limit in `WALLET_MAX_PER_TX`.
 
 ## Installation
 
@@ -32,7 +51,8 @@ In this directory the server is already registered for Claude Code via `.mcp.jso
 | `SOLANA_CLUSTER` | `devnet` | `devnet` or `mainnet`. |
 | `SOLANA_RPC_URL` | public endpoint | Your own RPC provider. Recommended for mainnet, as the public endpoints throttle heavily. |
 | `EURC_MAX_PER_TX` | `100` | Upper limit per transfer in EURC. |
-| `EURC_ALLOWED_RECIPIENTS` | empty | Comma-separated list of allowed recipient addresses. Empty means: all allowed. |
+| `WALLET_MAX_PER_TX` | `SOL=0.05` | Upper limits per transfer for other currencies, e.g. `SOL=0.1,<mint address>=25`. Also accepts `EURC=…`, which then wins over `EURC_MAX_PER_TX`. A token without an entry cannot be sent. |
+| `WALLET_ALLOWED_RECIPIENTS` | empty | Comma-separated list of allowed recipient addresses, for all currencies. Empty means: all allowed. `EURC_ALLOWED_RECIPIENTS` is the older name and still works. |
 | `CIRCLE_API_KEY` | empty | Circle API key so that `fund_wallet` automatically requests test EURC on devnet. |
 
 ## Funding
@@ -50,7 +70,7 @@ In this directory the server is already registered for Claude Code via `.mcp.jso
   keyring. On servers without a Secret Service the wallet therefore does not start.
 - **No key in the model context:** No tool exposes the private key. Within the process it is used as a
   non-extractable `CryptoKey` for signing only.
-- **Protection against unwanted payments:** A limit per transaction, an optional recipient allowlist and,
+- **Protection against unwanted payments:** A limit per transaction and currency, an optional recipient allowlist and,
   if the MCP client supports elicitation, a confirmation prompt shown directly to the user before every
   transfer.
 - **Limitations:** Any process of the logged-in user can read an unlocked keyring. The limit applies per
